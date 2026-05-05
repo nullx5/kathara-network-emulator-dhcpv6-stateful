@@ -1,0 +1,52 @@
+# router.startup
+# Habilitar IPv6 en la interfaz
+sysctl -w net.ipv6.conf.eth0.disable_ipv6=0
+
+# Habilitar Forwarding de IPv6 (Esencial para que funcione como Router)
+sysctl -w net.ipv6.conf.all.forwarding=1
+
+# Configurar IPs
+ip -6 addr add 2001:db8:1::1/64 dev eth0
+ip -6 addr add fe80::1/64 scope link dev eth0
+ip link set eth0 up
+
+# Instalación de radvd (Kathará usa debian/ubuntu por defecto)
+apt-get update
+apt-get install -y radvd isc-dhcp-server
+
+# Crear configuración de radvd (Crucial para DHCPv6 Stateful)
+# El flag 'AdvManagedFlag on' le dice al cliente: "No uses solo SLAAC, pregunta al servidor DHCPv6"
+# El flag 'AdvOtherConfigFlag on' le dice: "Busca DNS y otros datos en DHCPv6"
+cat <<EOF > /etc/radvd.conf
+interface eth0 {
+    AdvSendAdvert on;
+    MinRtrAdvInterval 3;
+    MaxRtrAdvInterval 10;
+    AdvManagedFlag on;
+    AdvOtherConfigFlag on;
+    prefix 2001:db8:1::/64 {
+        AdvOnLink on;
+        AdvAutonomous off; # Desactivamos SLAAC para forzar Stateful si se desea pureza
+        AdvRouterAddr on;
+    };
+};
+EOF
+
+# Configuración de DHCPv6 Server
+cat <<EOF > /etc/dhcp/dhcpd6.conf
+default-lease-time 2592000;
+preferred-lifetime 604800;
+option dhcp6.rapid-commit;
+
+subnet6 2001:db8:1::/64 {
+    range6 2001:db8:1::100 2001:db8:1::200;
+    option dhcp6.name-servers 2001:4860:4860::8888, 2001:4860:4860::8844;
+    option dhcp6.domain-search "cisco.com";
+}
+EOF
+
+#Preparar el entorno para el demonio
+echo 'INTERFACESv6="eth0"' > /etc/default/isc-dhcp-server
+mkdir -p /var/lib/dhcp/
+touch /var/lib/dhcp/dhcpd6.leases
+
